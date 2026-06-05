@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
-import { Plus, Trash2, Check, Circle, Edit3, X, ExternalLink, Baby } from "lucide-react";
+import { Plus, Trash2, Check, Circle, Edit3, X, ExternalLink, Baby, CalendarDays, ChevronLeft, ChevronRight, Clock, MapPin, Stethoscope } from "lucide-react";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
 
 const CATEGORIES = [
@@ -30,6 +30,7 @@ export default function App() {
   const [editing, setEditing] = useState(null);
   const [filterCat, setFilterCat] = useState("todas");
   const [filterStatus, setFilterStatus] = useState("todos");
+  const [tab, setTab] = useState("enxoval");
 
   // Carregar dados do navegador (localStorage)
   useEffect(() => {
@@ -112,6 +113,16 @@ export default function App() {
         input, select, textarea { font-family: inherit; font-size: 14px; padding: 10px 12px; border: 1px solid rgba(58,52,46,0.15); border-radius: 10px; background: #faf6f1; color: #3a342e; width: 100%; outline: none; transition: border 0.15s; }
         input:focus, select:focus, textarea:focus { border-color: #3a342e; }
         label { font-size: 12px; font-weight: 500; color: #6b6259; display: block; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.05em; }
+        .tab { background: transparent; border: none; cursor: pointer; font-family: inherit; font-size: 15px; font-weight: 500; color: #8a7f72; padding: 12px 6px; display: inline-flex; align-items: center; gap: 8px; border-bottom: 2px solid transparent; margin-bottom: -1px; transition: all 0.15s; }
+        .tab:hover { color: #3a342e; }
+        .tab.active { color: #3a342e; border-bottom-color: #d4a5a5; }
+        .day-cell { aspect-ratio: 1; border: none; background: transparent; cursor: pointer; border-radius: 12px; font-family: inherit; font-size: 14px; color: #3a342e; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; position: relative; transition: background 0.15s; }
+        .day-cell:hover { background: rgba(58,52,46,0.05); }
+        .day-cell.has-appt { background: #f3e3e3; font-weight: 600; }
+        .day-cell.has-appt:hover { background: #ecd4d4; }
+        .day-cell.today { box-shadow: inset 0 0 0 1.5px #d4a5a5; }
+        .day-cell.empty { cursor: default; }
+        .day-dot { width: 5px; height: 5px; border-radius: 50%; background: #c8857a; }
       `}</style>
 
       <div style={{ maxWidth: 1100, margin: "0 auto", padding: "40px 24px 80px" }}>
@@ -126,11 +137,26 @@ export default function App() {
               <p style={{ margin: "4px 0 0", fontSize: 13, color: "#8a7f72", fontStyle: "italic" }}>uma lista feita com carinho</p>
             </div>
           </div>
-          <button className="btn btn-primary" onClick={() => { setEditing(null); setShowForm(true); }}>
-            <Plus size={16} /> Adicionar item
+          {tab === "enxoval" && (
+            <button className="btn btn-primary" onClick={() => { setEditing(null); setShowForm(true); }}>
+              <Plus size={16} /> Adicionar item
+            </button>
+          )}
+        </div>
+
+        {/* Abas */}
+        <div style={{ display: "flex", gap: 8, marginBottom: 28, borderBottom: "1px solid rgba(58,52,46,0.1)" }}>
+          <button className={`tab ${tab === "enxoval" ? "active" : ""}`} onClick={() => setTab("enxoval")}>
+            <Baby size={16} /> Enxoval
+          </button>
+          <button className={`tab ${tab === "consultas" ? "active" : ""}`} onClick={() => setTab("consultas")}>
+            <CalendarDays size={16} /> Consultas
           </button>
         </div>
 
+        {tab === "consultas" && <ConsultasView />}
+
+        {tab === "enxoval" && (<>
         {/* Stats Grid */}
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14, marginBottom: 28 }}>
           <div className="card">
@@ -274,6 +300,7 @@ export default function App() {
             </div>
           )}
         </div>
+        </>)}
       </div>
 
       {showForm && <ItemForm initial={editing} onSave={saveItem} onClose={() => { setShowForm(false); setEditing(null); }} />}
@@ -339,6 +366,236 @@ function ItemForm({ initial, onSave, onClose }) {
           <div style={{ display: "flex", gap: 10, marginTop: 6 }}>
             <button className="btn btn-ghost" onClick={onClose} style={{ flex: 1, justifyContent: "center", padding: "12px" }}>Cancelar</button>
             <button className="btn btn-primary" onClick={submit} style={{ flex: 1, justifyContent: "center" }}>{initial ? "Salvar" : "Adicionar"}</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const CONSULTAS_KEY = "baby-tracker:consultas:v1";
+const WEEKDAYS = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+const MONTHS = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+
+// Monta uma data local a partir de "YYYY-MM-DD" (evita o deslocamento de fuso do new Date(string))
+const parseDate = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+const toKey = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+
+function ConsultasView() {
+  const [appts, setAppts] = useState([]);
+  const [loaded, setLoaded] = useState(false);
+  const [cursor, setCursor] = useState(() => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), 1); });
+  const [showForm, setShowForm] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [formDate, setFormDate] = useState(null);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(CONSULTAS_KEY);
+      if (raw) setAppts(JSON.parse(raw) || []);
+    } catch { /* ignora */ }
+    setLoaded(true);
+  }, []);
+
+  useEffect(() => {
+    if (!loaded) return;
+    try { localStorage.setItem(CONSULTAS_KEY, JSON.stringify(appts)); } catch { /* ignora */ }
+  }, [appts, loaded]);
+
+  const byDate = useMemo(() => {
+    const map = {};
+    for (const a of appts) (map[a.date] = map[a.date] || []).push(a);
+    return map;
+  }, [appts]);
+
+  const todayKey = toKey(new Date());
+
+  const upcoming = useMemo(() =>
+    [...appts]
+      .filter(a => a.date >= todayKey)
+      .sort((a, b) => (a.date + (a.time || "")).localeCompare(b.date + (b.time || "")))
+  , [appts, todayKey]);
+
+  const saveAppt = (data) => {
+    if (editing) {
+      setAppts(appts.map(a => a.id === editing.id ? { ...editing, ...data } : a));
+    } else {
+      setAppts([...appts, { ...data, id: Date.now().toString() }]);
+    }
+    setShowForm(false);
+    setEditing(null);
+    setFormDate(null);
+  };
+
+  const removeAppt = (id) => setAppts(appts.filter(a => a.id !== id));
+
+  const openNew = (dateKey) => { setEditing(null); setFormDate(dateKey); setShowForm(true); };
+  const openEdit = (appt) => { setEditing(appt); setFormDate(appt.date); setShowForm(true); };
+
+  // Monta a grade do mês (com células vazias antes do dia 1)
+  const year = cursor.getFullYear();
+  const month = cursor.getMonth();
+  const firstWeekday = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const cells = [];
+  for (let i = 0; i < firstWeekday; i++) cells.push(null);
+  for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+
+  const fmtLong = (key) => {
+    const d = parseDate(key);
+    return `${WEEKDAYS[d.getDay()]}, ${d.getDate()} de ${MONTHS[d.getMonth()].toLowerCase()}`;
+  };
+
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1.4fr) minmax(0,1fr)", gap: 14, alignItems: "start" }}>
+      {/* Calendário */}
+      <div className="card">
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
+          <div className="display" style={{ fontSize: 20 }}>{MONTHS[month]} {year}</div>
+          <div style={{ display: "flex", gap: 6 }}>
+            <button className="btn btn-ghost" onClick={() => setCursor(new Date(year, month - 1, 1))}><ChevronLeft size={18} /></button>
+            <button className="btn btn-ghost" onClick={() => { const n = new Date(); setCursor(new Date(n.getFullYear(), n.getMonth(), 1)); }} style={{ fontSize: 13 }}>Hoje</button>
+            <button className="btn btn-ghost" onClick={() => setCursor(new Date(year, month + 1, 1))}><ChevronRight size={18} /></button>
+          </div>
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 4, marginBottom: 6 }}>
+          {WEEKDAYS.map(w => (
+            <div key={w} style={{ textAlign: "center", fontSize: 11, color: "#8a7f72", fontWeight: 500, padding: "4px 0" }}>{w}</div>
+          ))}
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 4 }}>
+          {cells.map((d, i) => {
+            if (d === null) return <div key={`e${i}`} className="day-cell empty" />;
+            const key = toKey(new Date(year, month, d));
+            const has = !!byDate[key];
+            const isToday = key === todayKey;
+            return (
+              <button
+                key={key}
+                className={`day-cell${has ? " has-appt" : ""}${isToday ? " today" : ""}`}
+                onClick={() => openNew(key)}
+                title={has ? `${byDate[key].length} consulta(s)` : "Agendar consulta"}
+              >
+                <span>{d}</span>
+                {has && <span className="day-dot" />}
+              </button>
+            );
+          })}
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 16, fontSize: 12, color: "#8a7f72" }}>
+          <span className="day-dot" /> dia com consulta · clique em um dia para agendar
+        </div>
+      </div>
+
+      {/* Próximas consultas */}
+      <div className="card" style={{ padding: 0, overflow: "hidden" }}>
+        <div style={{ padding: "16px 20px", borderBottom: "1px solid rgba(58,52,46,0.08)" }}>
+          <div className="display" style={{ fontSize: 18 }}>Próximas consultas</div>
+        </div>
+        {upcoming.length === 0 ? (
+          <div style={{ padding: 40, textAlign: "center", color: "#8a7f72", fontStyle: "italic", fontSize: 14 }}>
+            Nenhuma consulta agendada. Clique em um dia no calendário para começar. 💛
+          </div>
+        ) : (
+          <div>
+            {upcoming.map((a, idx) => (
+              <div key={a.id} style={{
+                padding: "14px 20px",
+                borderBottom: idx < upcoming.length - 1 ? "1px solid rgba(58,52,46,0.06)" : "none",
+                display: "flex", gap: 12, alignItems: "flex-start",
+              }}>
+                <div style={{ textAlign: "center", minWidth: 44 }}>
+                  <div className="display" style={{ fontSize: 20, lineHeight: 1, color: "#c8857a" }}>{parseDate(a.date).getDate()}</div>
+                  <div style={{ fontSize: 10, color: "#8a7f72", textTransform: "uppercase" }}>{MONTHS[parseDate(a.date).getMonth()].slice(0, 3)}</div>
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 500, fontSize: 15 }}>{a.title || "Consulta"}</div>
+                  <div style={{ fontSize: 12, color: "#8a7f72", marginTop: 3, display: "flex", gap: 12, flexWrap: "wrap" }}>
+                    {a.time && <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><Clock size={11} /> {a.time}</span>}
+                    {a.doctor && <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><Stethoscope size={11} /> {a.doctor}</span>}
+                    {a.location && <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><MapPin size={11} /> {a.location}</span>}
+                  </div>
+                  {a.notes && <div style={{ fontSize: 12, color: "#8a7f72", marginTop: 4, fontStyle: "italic" }}>{a.notes}</div>}
+                </div>
+                <div style={{ display: "flex", gap: 2 }}>
+                  <button className="btn btn-ghost" onClick={() => openEdit(a)}><Edit3 size={14} /></button>
+                  <button className="btn btn-ghost" onClick={() => removeAppt(a.id)} style={{ color: "#c8857a" }}><Trash2 size={14} /></button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {showForm && (
+        <ConsultaForm
+          initial={editing}
+          defaultDate={formDate}
+          dayLabel={formDate ? fmtLong(formDate) : ""}
+          onSave={saveAppt}
+          onClose={() => { setShowForm(false); setEditing(null); setFormDate(null); }}
+        />
+      )}
+    </div>
+  );
+}
+
+function ConsultaForm({ initial, defaultDate, dayLabel, onSave, onClose }) {
+  const [form, setForm] = useState({
+    title: initial?.title || "",
+    date: initial?.date || defaultDate || "",
+    time: initial?.time || "",
+    doctor: initial?.doctor || "",
+    location: initial?.location || "",
+    notes: initial?.notes || "",
+  });
+
+  const submit = () => {
+    if (!form.date) return;
+    onSave({ ...form, title: form.title.trim() || "Consulta" });
+  };
+
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "rgba(58,52,46,0.4)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20, zIndex: 100, backdropFilter: "blur(4px)" }} onClick={onClose}>
+      <div onClick={(e) => e.stopPropagation()} style={{ background: "#faf6f1", borderRadius: 20, padding: 28, maxWidth: 480, width: "100%", maxHeight: "90vh", overflow: "auto" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+          <h2 className="display" style={{ margin: 0, fontSize: 22 }}>{initial ? "Editar consulta" : "Nova consulta"}</h2>
+          <button onClick={onClose} style={{ background: "transparent", border: "none", cursor: "pointer", color: "#8a7f72", padding: 4 }}><X size={20} /></button>
+        </div>
+        {dayLabel && <p style={{ margin: "0 0 18px", fontSize: 13, color: "#8a7f72", textTransform: "capitalize" }}>{dayLabel}</p>}
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <div>
+            <label>Tipo / Título</label>
+            <input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Ex: Ultrassom morfológico" autoFocus />
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+            <div>
+              <label>Data</label>
+              <input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
+            </div>
+            <div>
+              <label>Horário</label>
+              <input type="time" value={form.time} onChange={(e) => setForm({ ...form, time: e.target.value })} />
+            </div>
+          </div>
+          <div>
+            <label>Médico(a)</label>
+            <input value={form.doctor} onChange={(e) => setForm({ ...form, doctor: e.target.value })} placeholder="Ex: Dra. Ana (obstetra)" />
+          </div>
+          <div>
+            <label>Local</label>
+            <input value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} placeholder="Ex: Clínica / Hospital" />
+          </div>
+          <div>
+            <label>Observações</label>
+            <textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} rows={2} placeholder="Levar exames, jejum, etc." />
+          </div>
+          <div style={{ display: "flex", gap: 10, marginTop: 6 }}>
+            <button className="btn btn-ghost" onClick={onClose} style={{ flex: 1, justifyContent: "center", padding: "12px" }}>Cancelar</button>
+            <button className="btn btn-primary" onClick={submit} style={{ flex: 1, justifyContent: "center" }}>{initial ? "Salvar" : "Agendar"}</button>
           </div>
         </div>
       </div>
